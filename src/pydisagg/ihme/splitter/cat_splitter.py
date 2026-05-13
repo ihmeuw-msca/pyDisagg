@@ -2,10 +2,12 @@
 
 from typing import Any, List, Literal
 import numpy as np
+import pandas as pd
 from pandas import DataFrame
 from pydantic import BaseModel
 
 from pydisagg.disaggregate import split_datapoint
+from pydisagg.ihme.errors import ConfigError, ErrorCollector, PyDisaggError
 from pydisagg.models import RateMultiplicativeModel, LogOddsModel
 from pydisagg.ihme.schema import Schema
 from pydisagg.ihme.validator import (
@@ -89,53 +91,92 @@ class CatSplitter(BaseModel):
     pattern: CatPatternConfig
     population: CatPopulationConfig
 
-    def model_post_init(self, __context: Any) -> None:
+    def __init__(self, **data: Any) -> None:
+        super().__init__(**data)
+        # see AgeSplitter.__init__ for why this is not in model_post_init.
+        self._check_config()
+
+    def _check_config(self) -> None:
         """
         Perform extra validation after model initialization.
         """
-        if not set(self.pattern.index).issubset(self.data.index):
-            raise ValueError(
-                "The pattern's match criteria must be a subset of the data."
+        where = "CatSplitter init"
+        extra = set(self.pattern.index) - set(self.data.index)
+        if extra:
+            raise ConfigError(
+                "`pattern.index` must be a subset of `data.index`",
+                arg="config",
+                where=where,
+                details=[
+                    f"pattern.index = {self.pattern.index}",
+                    f"data.index    = {self.data.index}",
+                    f"unexpected in pattern.index: {sorted(extra)}",
+                ],
             )
-        if not set(self.population.index).issubset(
+        pop_extra = set(self.population.index) - set(
             self.data.index + self.pattern.index
-        ):
-            raise ValueError(
-                "The population's match criteria must be a subset of the data and the pattern."
+        )
+        if pop_extra:
+            raise ConfigError(
+                "`population.index` must be a subset of "
+                "`data.index + pattern.index`",
+                arg="config",
+                where=where,
+                details=[
+                    f"population.index = {self.population.index}",
+                    f"data.index       = {self.data.index}",
+                    f"pattern.index    = {self.pattern.index}",
+                    f"unexpected in population.index: {sorted(pop_extra)}",
+                ],
             )
         if self.pattern.cat not in self.population.index:
-            raise ValueError(
-                "The 'target' column in the population must match the 'target' column in the data."
+            raise ConfigError(
+                "`pattern.cat` (the target column) must appear in "
+                "`population.index`",
+                arg="config",
+                where=where,
+                details=[
+                    f"pattern.cat      = {self.pattern.cat!r}",
+                    f"population.index = {self.population.index}",
+                ],
+                hint=(
+                    "population must be available per target category. Add "
+                    "the target column to `population.index`."
+                ),
             )
 
     def parse_data(self, data: DataFrame, positive_strict: bool) -> DataFrame:
         """
         Parse and validate the input data DataFrame.
         """
-        name = "While parsing data"
+        where = "CatSplitter.parse_data"
 
-        # Validate required columns
-        validate_columns(data, self.data.columns, name)
+        validate_columns(data, self.data.columns, where, arg="data")
 
         # Ensure that 'cat_group' column contains lists
+        data = data.copy()
         data[self.data.cat_group] = data[self.data.cat_group].apply(
             lambda x: x if isinstance(x, list) else [x]
         )
 
-        # Validate that every list in 'cat_group' contains unique elements
-        validate_set_uniqueness(data, self.data.cat_group, name)
+        validate_set_uniqueness(data, self.data.cat_group, where, arg="data")
 
         # Explode the 'cat_group' column and rename it to match the pattern's 'cat'
         data = data.explode(self.data.cat_group).rename(
             columns={self.data.cat_group: self.pattern.cat}
         )
 
-        # Validate index after exploding
-        validate_index(data, self.data.index, name)
-        validate_nonan(data, name)
-        validate_positive(
-            data, [self.data.val_sd], name, strict=positive_strict
-        )
+        with ErrorCollector(arg="data", where=where) as ec:
+            ec.run(validate_index, data, self.data.index, where, arg="data")
+            ec.run(validate_nonan, data, where, arg="data")
+            ec.run(
+                validate_positive,
+                data,
+                [self.data.val_sd],
+                where,
+                strict=positive_strict,
+                arg="data",
+            )
 
         return data
 
@@ -158,7 +199,8 @@ class CatSplitter(BaseModel):
                     for col in self.pattern.val_fields
                 ]
             ],
-            "After merging with pattern, there were NaN values created. This indicates that your pattern does not cover all the data.",
+            "CatSplitter._merge_with_pattern",
+            arg="pattern",
         )
 
         return data_with_pattern
@@ -169,29 +211,36 @@ class CatSplitter(BaseModel):
         """
         Parse and merge the pattern DataFrame with data.
         """
-        name = "While parsing pattern"
+        where = "CatSplitter.parse_pattern"
 
-        try:
-            val_cols = self.pattern.val_fields
-            if not all(col in pattern.columns for col in val_cols):
-                if not self.pattern.draws:
-                    raise ValueError(
-                        f"{name}: Must provide draws for pattern if pattern.val and "
-                        "pattern.val_sd are not available."
-                    )
-                validate_columns(pattern, self.pattern.draws, name)
-                pattern[self.pattern.val] = pattern[self.pattern.draws].mean(
-                    axis=1
-                )
-                pattern[self.pattern.val_sd] = pattern[self.pattern.draws].std(
-                    axis=1
-                )
+        # don't mutate the caller's DataFrame when computing val/val_sd
+        # from draws below
+        pattern = pattern.copy()
 
-            validate_columns(pattern, self.pattern.columns, name)
-        except KeyError as e:
-            raise KeyError(
-                f"{name}: Missing columns in the pattern. Details:\n{e}"
+        val_cols = self.pattern.val_fields
+        if not all(col in pattern.columns for col in val_cols):
+            if not self.pattern.draws:
+                raise ConfigError(
+                    "`pattern` lacks val/val_sd columns and no `draws` are "
+                    "configured",
+                    arg="pattern",
+                    where=where,
+                    details=[
+                        f"expected columns: {val_cols}",
+                        f"present columns : {list(pattern.columns)}",
+                    ],
+                    hint=(
+                        "either supply val/val_sd columns directly or set "
+                        "`CatPatternConfig.draws=[...]`."
+                    ),
+                )
+            validate_columns(pattern, self.pattern.draws, where, arg="pattern")
+            pattern[self.pattern.val] = pattern[self.pattern.draws].mean(axis=1)
+            pattern[self.pattern.val_sd] = pattern[self.pattern.draws].std(
+                axis=1
             )
+
+        validate_columns(pattern, self.pattern.columns, where, arg="pattern")
 
         pattern_copy = pattern.copy()
         pattern_copy = pattern_copy[
@@ -206,12 +255,8 @@ class CatSplitter(BaseModel):
         # Merge with pattern
         data_with_pattern = self._merge_with_pattern(data, pattern_copy)
 
-        # Validate index differences after merging
         validate_noindexdiff(
-            data,
-            data_with_pattern,
-            self.data.index,
-            name,
+            data, data_with_pattern, self.data.index, where, arg="pattern"
         )
 
         return data_with_pattern
@@ -219,13 +264,22 @@ class CatSplitter(BaseModel):
     def parse_population(
         self, data: DataFrame, population: DataFrame
     ) -> DataFrame:
-        name = "Parsing Population"
-        validate_columns(population, self.population.columns, name)
+        where = "CatSplitter.parse_population"
+        validate_columns(
+            population, self.population.columns, where, arg="population"
+        )
 
         population = population[self.population.columns].copy()
 
-        validate_index(population, self.population.index, name)
-        validate_nonan(population, name)
+        with ErrorCollector(arg="population", where=where) as ec:
+            ec.run(
+                validate_index,
+                population,
+                self.population.index,
+                where,
+                arg="population",
+            )
+            ec.run(validate_nonan, population, where, arg="population")
 
         rename_map = {
             self.population.val: f"{self.population.prefix}{self.population.val}"
@@ -234,16 +288,15 @@ class CatSplitter(BaseModel):
 
         data_with_population = self._merge_with_population(data, population)
 
-        # Ensure the prefixed population column exists
         pop_col = f"{self.population.prefix}{self.population.val}"
-        if pop_col not in data_with_population.columns:
-            raise KeyError(
-                f"Expected column '{pop_col}' not found in merged data."
-            )
+        validate_columns(
+            data_with_population, [pop_col], where, arg="population"
+        )
 
         validate_nonan(
             data_with_population[[pop_col]],
-            "After merging with population, there were NaN values created. This indicates that your population data does not cover all the data.",
+            "CatSplitter.parse_population.after_merge",
+            arg="population",
         )
         return data_with_population
 
@@ -260,7 +313,10 @@ class CatSplitter(BaseModel):
         return data_with_population
 
     def _process_group(
-        self, group: DataFrame, model: str, output_type: str
+        self,
+        group: DataFrame,
+        model: str,
+        output_type: Literal["rate", "count"],
     ) -> DataFrame:
         """
         Process a group of data for splitting.
@@ -313,6 +369,53 @@ class CatSplitter(BaseModel):
 
         return group
 
+    def diagnose(
+        self,
+        data: DataFrame,
+        pattern: DataFrame,
+        population: DataFrame,
+        *,
+        model: str = "rate",
+    ) -> DataFrame:
+        """Run every validator and return a tidy report — does not raise.
+
+        See :meth:`AgeSplitter.diagnose` for return-shape details.
+        """
+        rows: list[dict] = []
+
+        def record(err: PyDisaggError, check: str) -> None:
+            rows.append(
+                dict(
+                    arg=err.arg,
+                    where=err.where,
+                    check=check,
+                    summary=err.summary,
+                    n_offenders=(
+                        0 if err.offenders is None else len(err.offenders)
+                    ),
+                    hint=err.hint or "",
+                )
+            )
+
+        try:
+            parsed = self.parse_data(data, positive_strict=True)
+        except PyDisaggError as e:
+            record(e, "parse_data")
+            return pd.DataFrame(rows)
+
+        try:
+            parsed = self.parse_pattern(parsed, pattern, model)
+        except PyDisaggError as e:
+            record(e, "parse_pattern")
+            return pd.DataFrame(rows)
+
+        try:
+            self.parse_population(parsed, population)
+        except PyDisaggError as e:
+            record(e, "parse_population")
+
+        return pd.DataFrame(rows)
+
     def split(
         self,
         data: DataFrame,
@@ -326,9 +429,19 @@ class CatSplitter(BaseModel):
         """
         # Validate model and output_type
         if model not in ["rate", "logodds"]:
-            raise ValueError(f"Invalid model: {model}")
+            raise ConfigError(
+                f"unknown `model`: {model!r}",
+                arg="config",
+                where="CatSplitter.split",
+                details=["valid options: ['rate', 'logodds']"],
+            )
         if output_type not in ["rate", "count"]:
-            raise ValueError(f"Invalid output_type: {output_type}")
+            raise ConfigError(
+                f"unknown `output_type`: {output_type!r}",
+                arg="config",
+                where="CatSplitter.split",
+                details=["valid options: ['rate', 'count']"],
+            )
 
         if self.population.prefix_status == "prefixed":
             self.population.remove_prefix()

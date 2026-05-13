@@ -7,6 +7,7 @@ from pandas import DataFrame
 from pydantic import BaseModel
 
 from pydisagg.disaggregate import split_datapoint
+from pydisagg.ihme.errors import ConfigError, ErrorCollector, PyDisaggError
 from pydisagg.ihme.schema import Schema
 from pydisagg.ihme.validator import (
     validate_columns,
@@ -96,44 +97,114 @@ class AgeSplitter(BaseModel):
     pattern: AgePatternConfig
     population: AgePopulationConfig
 
-    def model_post_init(self, __context: Any) -> None:
+    def __init__(self, **data: Any) -> None:
+        super().__init__(**data)
+        # Run config-consistency checks AFTER pydantic init so our
+        # ConfigError reaches the caller unwrapped (pydantic v2 wraps any
+        # exception raised from `model_post_init` in a ValidationError,
+        # which loses our class and is confusing for R/reticulate users).
+        self._check_config()
+
+    def _check_config(self) -> None:
         """Extra validation of all the index."""
-        if self.data is None or self.pattern is None or self.population is None:
-            raise ValueError(
-                "Data, pattern, and population configurations must all be provided."
+        where = "AgeSplitter init"
+        # `data`, `pattern`, `population` are required pydantic fields with
+        # no default; pydantic raises before this point if any are missing,
+        # so we don't re-check for None here.
+        extra = set(self.pattern.by) - set(self.data.index)
+        if extra:
+            raise ConfigError(
+                "`pattern.by` must be a subset of `data.index`",
+                arg="config",
+                where=where,
+                details=[
+                    f"pattern.by   = {self.pattern.by}",
+                    f"data.index   = {self.data.index}",
+                    f"unexpected in pattern.by: {sorted(extra)}",
+                ],
+                hint="typo? check the spelling and case of the index columns.",
             )
-        if not set(self.pattern.by).issubset(self.data.index):
-            raise ValueError("pattern.by must be a subset of data.index")
         if self.pattern.age_key in self.data.index:
-            raise ValueError("pattern.age_key must not be in data.index")
+            raise ConfigError(
+                "`pattern.age_key` must not appear in `data.index`",
+                arg="config",
+                where=where,
+                details=[
+                    f"pattern.age_key = {self.pattern.age_key!r}",
+                    f"data.index      = {self.data.index}",
+                ],
+                hint=(
+                    "the age key identifies a pattern row, not a data row. "
+                    "Remove it from `data.index`."
+                ),
+            )
         if self.pattern.age_key not in self.population.index:
-            raise ValueError("pattern.age_key must be in population.index")
-        if not set(self.population.index).issubset(
+            raise ConfigError(
+                "`pattern.age_key` must be in `population.index`",
+                arg="config",
+                where=where,
+                details=[
+                    f"pattern.age_key  = {self.pattern.age_key!r}",
+                    f"population.index = {self.population.index}",
+                ],
+                hint=(
+                    "population must be available at the pattern's age "
+                    "granularity. Add the age key to `population.index`."
+                ),
+            )
+        pop_extra = set(self.population.index) - set(
             self.data.index + self.pattern.index
-        ):
-            raise ValueError(
-                "population.index must be a subset of data.index + pattern.index"
+        )
+        if pop_extra:
+            raise ConfigError(
+                "`population.index` must be a subset of "
+                "`data.index + pattern.index`",
+                arg="config",
+                where=where,
+                details=[
+                    f"population.index = {self.population.index}",
+                    f"data.index       = {self.data.index}",
+                    f"pattern.index    = {self.pattern.index}",
+                    f"unexpected in population.index: {sorted(pop_extra)}",
+                ],
             )
 
     def parse_data(self, data: DataFrame, positive_strict: bool) -> DataFrame:
-        name = "Parsing Data"
-        validate_columns(data, self.data.columns, name)
+        where = "AgeSplitter.parse_data"
+        # missing columns blocks every downstream check; fail-fast on it
+        validate_columns(data, self.data.columns, where, arg="data")
 
         data = data[self.data.columns].copy()
-        validate_index(data, self.data.index, name)
-        validate_nonan(data, name)
-        validate_positive(
-            data, [self.data.val_sd], name, strict=positive_strict
-        )
-        validate_interval(
-            data, self.data.age_lwr, self.data.age_upr, self.data.index, name
-        )
+        with ErrorCollector(arg="data", where=where) as ec:
+            ec.run(validate_index, data, self.data.index, where, arg="data")
+            ec.run(validate_nonan, data, where, arg="data")
+            ec.run(
+                validate_positive,
+                data,
+                [self.data.val_sd],
+                where,
+                strict=positive_strict,
+                arg="data",
+            )
+            ec.run(
+                validate_interval,
+                data,
+                self.data.age_lwr,
+                self.data.age_upr,
+                self.data.index,
+                where,
+                arg="data",
+            )
         return data
 
     def parse_pattern(
         self, data: DataFrame, pattern: DataFrame, positive_strict: bool
     ) -> DataFrame:
-        name = "Parsing Pattern"
+        where = "AgeSplitter.parse_pattern"
+
+        # don't mutate the caller's DataFrame when computing val/val_sd
+        # from draws below
+        pattern = pattern.copy()
 
         # Check if val and val_sd are missing, and generate them if necessary
         if not all(
@@ -141,36 +212,54 @@ class AgeSplitter(BaseModel):
             for col in [self.pattern.val, self.pattern.val_sd]
         ):
             if not self.pattern.draws:
-                raise ValueError(
-                    "Must provide draws for pattern if pattern.val and "
-                    "pattern.val_sd are not available."
+                raise ConfigError(
+                    "`pattern` lacks `val` and `val_sd` columns and no `draws` "
+                    "are configured",
+                    arg="pattern",
+                    where=where,
+                    details=[
+                        f"expected columns: `{self.pattern.val}`, "
+                        f"`{self.pattern.val_sd}`",
+                        f"present columns : {list(pattern.columns)}",
+                    ],
+                    hint=(
+                        "either add the value/SE columns to your pattern "
+                        "DataFrame, or set `PatternConfig.draws=[...]` so "
+                        "they can be computed from draws."
+                    ),
                 )
 
             # Generate val and val_sd from draws
-            validate_columns(pattern, self.pattern.draws, name)
-            validate_realnumber(pattern, self.pattern.draws, name)
+            validate_columns(pattern, self.pattern.draws, where, arg="pattern")
+            validate_realnumber(
+                pattern, self.pattern.draws, where, arg="pattern"
+            )
             pattern[self.pattern.val] = pattern[self.pattern.draws].mean(axis=1)
             pattern[self.pattern.val_sd] = pattern[self.pattern.draws].std(
                 axis=1
             )
 
-        # Validate columns after potential generation
-        validate_columns(pattern, self.pattern.columns, name)
+        validate_columns(pattern, self.pattern.columns, where, arg="pattern")
 
-        # Validate for NaN values
-        validate_nonan(pattern, name)
-
-        # Validate for negative values in val_sd
-        validate_positive(pattern, [self.pattern.val_sd], name, strict=False)
-
-        # Validate interval correctness
-        validate_interval(
-            pattern,
-            self.pattern.age_lwr,
-            self.pattern.age_upr,
-            self.pattern.index,
-            name,
-        )
+        with ErrorCollector(arg="pattern", where=where) as ec:
+            ec.run(validate_nonan, pattern, where, arg="pattern")
+            ec.run(
+                validate_positive,
+                pattern,
+                [self.pattern.val_sd],
+                where,
+                strict=False,
+                arg="pattern",
+            )
+            ec.run(
+                validate_interval,
+                pattern,
+                self.pattern.age_lwr,
+                self.pattern.age_upr,
+                self.pattern.index,
+                where,
+                arg="pattern",
+            )
 
         pattern_copy = pattern.copy()
         rename_map = self.pattern.apply_prefix()
@@ -179,19 +268,26 @@ class AgeSplitter(BaseModel):
         # Merge data with pattern
         data_with_pattern = self._merge_with_pattern(data, pattern_copy)
 
-        # Validate index differences after merging
-        validate_noindexdiff(data, data_with_pattern, self.data.index, name)
-
-        # Validate pattern coverage
-        validate_pat_coverage(
-            data_with_pattern,
-            self.data.age_lwr,
-            self.data.age_upr,
-            self.pattern.age_lwr,
-            self.pattern.age_upr,
-            self.data.index,
-            name,
-        )
+        with ErrorCollector(arg="pattern", where=where) as ec:
+            ec.run(
+                validate_noindexdiff,
+                data,
+                data_with_pattern,
+                self.data.index,
+                where,
+                arg="pattern",
+            )
+            ec.run(
+                validate_pat_coverage,
+                data_with_pattern,
+                self.data.age_lwr,
+                self.data.age_upr,
+                self.pattern.age_lwr,
+                self.pattern.age_upr,
+                self.data.index,
+                where,
+                arg="pattern",
+            )
 
         return data_with_pattern
 
@@ -199,7 +295,12 @@ class AgeSplitter(BaseModel):
         self, data: DataFrame, pattern: DataFrame
     ) -> DataFrame:
         # Validate required columns
-        validate_columns(pattern, self.pattern.columns, "Pattern Data")
+        validate_columns(
+            pattern,
+            self.pattern.columns,
+            "AgeSplitter._merge_with_pattern",
+            arg="pattern",
+        )
 
         # Subset pattern to only the necessary columns
         pattern = pattern[self.pattern.columns].copy()
@@ -222,13 +323,22 @@ class AgeSplitter(BaseModel):
     def parse_population(
         self, data: DataFrame, population: DataFrame
     ) -> DataFrame:
-        name = "Parsing Population"
-        validate_columns(population, self.population.columns, name)
+        where = "AgeSplitter.parse_population"
+        validate_columns(
+            population, self.population.columns, where, arg="population"
+        )
 
         population = population[self.population.columns].copy()
 
-        validate_index(population, self.population.index, name)
-        validate_nonan(population, name)
+        with ErrorCollector(arg="population", where=where) as ec:
+            ec.run(
+                validate_index,
+                population,
+                self.population.index,
+                where,
+                arg="population",
+            )
+            ec.run(validate_nonan, population, where, arg="population")
 
         rename_map = self.population.apply_prefix()
         population.rename(columns=rename_map, inplace=True)
@@ -239,7 +349,8 @@ class AgeSplitter(BaseModel):
             data,
             data_with_population,
             self.data.index + [self.pattern.age_key],
-            name,
+            where,
+            arg="population",
         )
         return data_with_population
 
@@ -295,6 +406,62 @@ class AgeSplitter(BaseModel):
 
         return data
 
+    def diagnose(
+        self,
+        data: DataFrame,
+        pattern: DataFrame,
+        population: DataFrame,
+        *,
+        positive_strict: bool = True,
+    ) -> DataFrame:
+        """Run every validator and return a tidy report — does not raise.
+
+        Useful for R users debugging interactively: ``View(splitter$diagnose(...))``.
+        Each row describes one failing check.
+
+        Returns
+        -------
+        pandas.DataFrame
+            Columns: ``arg``, ``where``, ``check``, ``summary``, ``n_offenders``,
+            ``hint``.
+        """
+        rows: list[dict] = []
+
+        def record(err: PyDisaggError, check: str) -> None:
+            rows.append(
+                dict(
+                    arg=err.arg,
+                    where=err.where,
+                    check=check,
+                    summary=err.summary,
+                    n_offenders=(
+                        0 if err.offenders is None else len(err.offenders)
+                    ),
+                    hint=err.hint or "",
+                )
+            )
+
+        try:
+            parsed = self.parse_data(data, positive_strict=positive_strict)
+        except PyDisaggError as e:
+            record(e, "parse_data")
+            return pd.DataFrame(rows)
+
+        try:
+            parsed = self.parse_pattern(
+                parsed, pattern, positive_strict=positive_strict
+            )
+        except PyDisaggError as e:
+            record(e, "parse_pattern")
+            return pd.DataFrame(rows)
+
+        try:
+            self.parse_population(parsed, population)
+        except PyDisaggError as e:
+            record(e, "parse_population")
+
+        return pd.DataFrame(rows)
+
     def split(
         self,
         data: DataFrame,
@@ -338,8 +505,13 @@ class AgeSplitter(BaseModel):
         }
 
         if model not in model_mapping:
-            raise ValueError(
-                f"Invalid model: {model}. Expected one of: {list(model_mapping.keys())}"
+            raise ConfigError(
+                f"unknown `model`: {model!r}",
+                arg="config",
+                where="AgeSplitter.split",
+                details=[
+                    f"valid options: {list(model_mapping.keys())}",
+                ],
             )
 
         model_instance = model_mapping[model]
@@ -410,7 +582,7 @@ class AgeSplitter(BaseModel):
                 ].to_numpy(),
                 rate_pattern=data_sub[self.pattern.val + "_aligned"].to_numpy(),
                 model=model_instance,
-                output_type=output_type,  # type: ignore, this is handeled by model_mapping
+                output_type=output_type,  # handled by model_mapping
                 normalize_pop_for_average_type_obs=pop_normalize,
                 observed_total_se=data_sub[self.data.val_sd].iloc[0],
                 pattern_covariance=np.diag(

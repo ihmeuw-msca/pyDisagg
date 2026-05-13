@@ -101,7 +101,7 @@ def cat_splitter(cat_data_config, cat_pattern_config, cat_population_config):
 def test_parse_data_duplicated_index(cat_splitter, valid_data):
     """Test parse_data raises an error on duplicated index."""
     duplicated_data = pd.concat([valid_data, valid_data])
-    with pytest.raises(ValueError, match="has duplicated index"):
+    with pytest.raises(ValueError, match="duplicated index"):
         cat_splitter.parse_data(duplicated_data, positive_strict=True)
 
 
@@ -146,7 +146,7 @@ def test_parse_population_missing_columns(
     parsed_pattern = cat_splitter.parse_pattern(
         parsed_data, valid_pattern, model="rate"
     )
-    with pytest.raises(KeyError, match="has missing columns"):
+    with pytest.raises(KeyError, match="missing .* required column"):
         cat_splitter.parse_population(parsed_pattern, invalid_population)
 
 
@@ -160,7 +160,7 @@ def test_parse_population_with_nan(
     parsed_pattern = cat_splitter.parse_pattern(
         parsed_data, valid_pattern, model="rate"
     )
-    with pytest.raises(ValueError, match="has NaN values"):
+    with pytest.raises(ValueError, match="NaN values in"):
         cat_splitter.parse_population(parsed_pattern, invalid_population)
 
 
@@ -202,7 +202,7 @@ def test_split_with_invalid_output_type(
     cat_splitter, valid_data, valid_pattern, valid_population
 ):
     """Test that the split method raises an error with an invalid output_type."""
-    with pytest.raises(ValueError, match="Invalid output_type"):
+    with pytest.raises(ValueError, match="unknown `output_type`"):
         cat_splitter.split(
             data=valid_data,
             pattern=valid_pattern,
@@ -214,9 +214,7 @@ def test_split_with_invalid_output_type(
 
 def test_split_with_missing_population(cat_splitter, valid_data, valid_pattern):
     """Test that the split method raises an error when population data is missing."""
-    with pytest.raises(
-        KeyError, match="Parsing Population has missing columns"
-    ):
+    with pytest.raises(KeyError, match="missing .* required column"):
         cat_splitter.split(
             data=valid_data,
             pattern=valid_pattern,
@@ -234,7 +232,7 @@ def test_split_with_non_matching_categories(
     invalid_population["sub_category"] = ["X1", "X2", "X1", "X2", "X1", "X2"]
     with pytest.raises(
         ValueError,
-        match="After merging with population, there were NaN values created",
+        match="NaN values in",
     ):
         cat_splitter.split(
             data=valid_data,

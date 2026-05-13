@@ -24,7 +24,7 @@ class RateMultiplicativeModel(DisaggModel):
         lower_guess: float = -50,
         upper_guess: float = 50,
         verbose: int = 0,
-    ) -> None:
+    ) -> float:
         """
         Custom fit_beta for this model, as we can do it without rootfinding.
         """

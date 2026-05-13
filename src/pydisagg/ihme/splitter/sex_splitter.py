@@ -6,6 +6,7 @@ from pandas import DataFrame
 from pydantic import BaseModel
 from typing import Literal
 from pydisagg.disaggregate import split_datapoint
+from pydisagg.ihme.errors import ConfigError, ErrorCollector, PyDisaggError
 from pydisagg.ihme.schema import Schema
 from pydisagg.ihme.validator import (
     validate_columns,
@@ -76,15 +77,42 @@ class SexSplitter(BaseModel):
     pattern: SexPatternConfig
     population: SexPopulationConfig
 
-    def model_post_init(self, __context: Any) -> None:
+    def __init__(self, **data: Any) -> None:
+        super().__init__(**data)
+        # see AgeSplitter.__init__ for why this is not in model_post_init.
+        self._check_config()
+
+    def _check_config(self) -> None:
         """Extra validation of all the index."""
-        if not set(self.pattern.by).issubset(self.data.index):
-            raise ValueError("pattern.by must be a subset of data.index")
-        if not set(self.population.index).issubset(
+        where = "SexSplitter init"
+        extra = set(self.pattern.by) - set(self.data.index)
+        if extra:
+            raise ConfigError(
+                "`pattern.by` must be a subset of `data.index`",
+                arg="config",
+                where=where,
+                details=[
+                    f"pattern.by = {self.pattern.by}",
+                    f"data.index = {self.data.index}",
+                    f"unexpected in pattern.by: {sorted(extra)}",
+                ],
+                hint="typo? index columns are case-sensitive.",
+            )
+        pop_extra = set(self.population.index) - set(
             self.data.index + self.pattern.index
-        ):
-            raise ValueError(
-                "population.index must be a subset of data.index + pattern.index"
+        )
+        if pop_extra:
+            raise ConfigError(
+                "`population.index` must be a subset of "
+                "`data.index + pattern.index`",
+                arg="config",
+                where=where,
+                details=[
+                    f"population.index = {self.population.index}",
+                    f"data.index       = {self.data.index}",
+                    f"pattern.index    = {self.pattern.index}",
+                    f"unexpected in population.index: {sorted(pop_extra)}",
+                ],
             )
 
     def _merge_with_pattern(
@@ -101,36 +129,25 @@ class SexSplitter(BaseModel):
         ].copy()
 
     def parse_data(self, data: DataFrame) -> DataFrame:
-        name = "While parsing data"
+        where = "SexSplitter.parse_data"
 
-        # Validate core columns first
-        try:
-            validate_columns(data, self.data.columns, name)
-        except KeyError as e:
-            raise KeyError(
-                f"{name}: Missing columns in the input data. Details:\n{e}"
-            )
+        # missing core columns blocks all downstream checks
+        validate_columns(
+            data,
+            list(self.data.columns) + [self.population.sex],
+            where,
+            arg="data",
+        )
 
-        if self.population.sex not in data.columns:
-            raise KeyError(
-                f"{name}: Missing column '{self.population.sex}' in the input data."
-            )
-
-        try:
-            validate_index(data, self.data.index, name)
-        except ValueError as e:
-            raise ValueError(f"{name}: Duplicated index found. Details:\n{e}")
-
-        try:
-            validate_nonan(data, name)
-        except ValueError as e:
-            raise ValueError(f"{name}: NaN values found. Details:\n{e}")
-
-        try:
-            validate_positive(data, [self.data.val, self.data.val_sd], name)
-        except ValueError as e:
-            raise ValueError(
-                f"{name}: Non-positive values found in 'val' or 'val_sd'. Details:\n{e}"
+        with ErrorCollector(arg="data", where=where) as ec:
+            ec.run(validate_index, data, self.data.index, where, arg="data")
+            ec.run(validate_nonan, data, where, arg="data")
+            ec.run(
+                validate_positive,
+                data,
+                [self.data.val, self.data.val_sd],
+                where,
+                arg="data",
             )
 
         return data
@@ -138,63 +155,67 @@ class SexSplitter(BaseModel):
     def parse_pattern(
         self, data: DataFrame, pattern: DataFrame, model: str
     ) -> DataFrame:
-        name = "While parsing pattern"
+        where = "SexSplitter.parse_pattern"
 
-        try:
-            if not all(
-                col in pattern.columns
-                for col in [self.pattern.val, self.pattern.val_sd]
-            ):
-                if not self.pattern.draws:
-                    raise ValueError(
-                        f"{name}: Must provide draws for pattern if pattern.val and "
-                        "pattern.val_sd are not available."
-                    )
-                validate_columns(pattern, self.pattern.draws, name)
-                pattern[self.pattern.val] = pattern[self.pattern.draws].mean(
-                    axis=1
-                )
-                pattern[self.pattern.val_sd] = pattern[self.pattern.draws].std(
-                    axis=1
-                )
+        # don't mutate the caller's DataFrame when computing val/val_sd
+        # from draws below
+        pattern = pattern.copy()
 
-            validate_columns(pattern, self.pattern.columns, name)
-        except KeyError as e:
-            raise KeyError(
-                f"{name}: Missing columns in the pattern. Details:\n{e}"
+        if not all(
+            col in pattern.columns
+            for col in [self.pattern.val, self.pattern.val_sd]
+        ):
+            if not self.pattern.draws:
+                raise ConfigError(
+                    "`pattern` lacks `val` and `val_sd` columns and no `draws` "
+                    "are configured",
+                    arg="pattern",
+                    where=where,
+                    details=[
+                        f"expected columns: `{self.pattern.val}`, "
+                        f"`{self.pattern.val_sd}`",
+                        f"present columns : {list(pattern.columns)}",
+                    ],
+                    hint=(
+                        "either supply `val`/`val_sd` columns, or set "
+                        "`SexPatternConfig.draws=[...]` so they can be "
+                        "computed from draws."
+                    ),
+                )
+            validate_columns(pattern, self.pattern.draws, where, arg="pattern")
+            pattern[self.pattern.val] = pattern[self.pattern.draws].mean(axis=1)
+            pattern[self.pattern.val_sd] = pattern[self.pattern.draws].std(
+                axis=1
             )
+
+        validate_columns(pattern, self.pattern.columns, where, arg="pattern")
 
         pattern = pattern[self.pattern.columns].copy()
 
-        try:
-            validate_index(pattern, self.pattern.index, name)
-        except ValueError as e:
-            raise ValueError(
-                f"{name}: Duplicated index found in the pattern. Details:\n{e}"
+        with ErrorCollector(arg="pattern", where=where) as ec:
+            ec.run(
+                validate_index,
+                pattern,
+                self.pattern.index,
+                where,
+                arg="pattern",
             )
-
-        try:
-            validate_nonan(pattern, name)
-        except ValueError as e:
-            raise ValueError(
-                f"{name}: NaN values found in the pattern. Details:\n{e}"
-            )
-
-        if model == "rate":
-            try:
-                validate_positive(
-                    pattern, [self.pattern.val, self.pattern.val_sd], name
+            ec.run(validate_nonan, pattern, where, arg="pattern")
+            if model == "rate":
+                ec.run(
+                    validate_positive,
+                    pattern,
+                    [self.pattern.val, self.pattern.val_sd],
+                    where,
+                    arg="pattern",
                 )
-            except ValueError as e:
-                raise ValueError(
-                    f"{name}: Non-positive values found in 'val' or 'val_sd'. Details:\n{e}"
-                )
-        elif model == "logodds":
-            try:
-                validate_realnumber(pattern, [self.pattern.val_sd], name)
-            except ValueError as e:
-                raise ValueError(
-                    f"{name}: Invalid real number values found. Details:\n{e}"
+            elif model == "logodds":
+                ec.run(
+                    validate_realnumber,
+                    pattern,
+                    [self.pattern.val_sd],
+                    where,
+                    arg="pattern",
                 )
 
         pattern_copy = pattern.copy()
@@ -203,25 +224,21 @@ class SexSplitter(BaseModel):
 
         data_with_pattern = self._merge_with_pattern(data, pattern_copy)
 
-        # Validate index differences after merging
-        validate_noindexdiff(data, data_with_pattern, self.data.index, name)
+        validate_noindexdiff(
+            data, data_with_pattern, self.data.index, where, arg="pattern"
+        )
 
         return data_with_pattern
 
     def parse_population(
         self, data: DataFrame, population: DataFrame
     ) -> DataFrame:
-        name = "While parsing population"
+        where = "SexSplitter.parse_population"
 
-        # Step 1: Validate population columns
-        try:
-            validate_columns(population, self.population.columns, name)
-        except KeyError as e:
-            raise KeyError(
-                f"{name}: Missing columns in the population data. Details:\n{e}"
-            )
+        validate_columns(
+            population, self.population.columns, where, arg="population"
+        )
 
-        # Step 2: Get male and female populations and rename columns
         male_population = self.get_population_by_sex(
             population, self.population.sex_m
         )
@@ -236,7 +253,6 @@ class SexSplitter(BaseModel):
             columns={self.population.val: "f_pop"}, inplace=True
         )
 
-        # Step 3: Merge population data with main data
         data_with_population = self._merge_with_population(
             data, male_population, "m_pop"
         )
@@ -244,33 +260,23 @@ class SexSplitter(BaseModel):
             data_with_population, female_population, "f_pop"
         )
 
-        # Step 4: Validate the merged data columns
-        try:
-            validate_columns(data_with_population, ["m_pop", "f_pop"], name)
-        except KeyError as e:
-            raise KeyError(
-                f"{name}: Missing population columns after merging. Details:\n{e}"
+        validate_columns(
+            data_with_population, ["m_pop", "f_pop"], where, arg="population"
+        )
+
+        with ErrorCollector(arg="population", where=where) as ec:
+            ec.run(
+                validate_nonan, data_with_population, where, arg="population"
+            )
+            ec.run(
+                validate_noindexdiff,
+                data,
+                data_with_population,
+                self.data.index,
+                where,
+                arg="population",
             )
 
-        # Step 5: Validate for NaN values in the merged columns using validate_nonan
-        try:
-            validate_nonan(data_with_population, name)
-        except ValueError as e:
-            raise ValueError(
-                f"{name}: NaN values found in the population data. Details:\n{e}"
-            )
-
-        # Step 6: Validate index differences
-        try:
-            validate_noindexdiff(
-                data, data_with_population, self.data.index, name
-            )
-        except ValueError as e:
-            raise ValueError(
-                f"{name}: Index differences found between data and population. Details:\n{e}"
-            )
-
-        # Ensure the columns are in the correct numeric type (e.g., float64)
         data_with_population["m_pop"] = data_with_population["m_pop"].astype(
             "float64"
         )
@@ -298,6 +304,53 @@ class SexSplitter(BaseModel):
             ].astype("float64")
 
         return data_with_population
+
+    def diagnose(
+        self,
+        data: DataFrame,
+        pattern: DataFrame,
+        population: DataFrame,
+        *,
+        model: str = "rate",
+    ) -> DataFrame:
+        """Run every validator and return a tidy report — does not raise.
+
+        See :meth:`AgeSplitter.diagnose` for return-shape details.
+        """
+        rows: list[dict] = []
+
+        def record(err: PyDisaggError, check: str) -> None:
+            rows.append(
+                dict(
+                    arg=err.arg,
+                    where=err.where,
+                    check=check,
+                    summary=err.summary,
+                    n_offenders=(
+                        0 if err.offenders is None else len(err.offenders)
+                    ),
+                    hint=err.hint or "",
+                )
+            )
+
+        try:
+            parsed = self.parse_data(data)
+        except PyDisaggError as e:
+            record(e, "parse_data")
+            return pd.DataFrame(rows)
+
+        try:
+            parsed = self.parse_pattern(parsed, pattern, model)
+        except PyDisaggError as e:
+            record(e, "parse_pattern")
+            return pd.DataFrame(rows)
+
+        try:
+            self.parse_population(parsed, population)
+        except PyDisaggError as e:
+            record(e, "parse_population")
+
+        return pd.DataFrame(rows)
 
     def split(
         self,
@@ -387,8 +440,15 @@ class SexSplitter(BaseModel):
             ).T
             splitting_model = RateMultiplicativeModel()
         elif model == "logodds":
-            raise ValueError(
-                "logodds has been removed from version 0.6.2. For sex splitting with bounded quantities, use the cat_splitter function and pass sex specific patterns directly instead of a ratio or logit difference."
+            raise ConfigError(
+                "`model='logodds'` was removed from sex_splitter in 0.6.2",
+                arg="config",
+                where="SexSplitter.split",
+                hint=(
+                    "for sex splitting with bounded quantities, use "
+                    "`cat_splitter` and pass sex-specific patterns directly "
+                    "instead of a ratio or logit difference."
+                ),
             )
 
         # Perform the split for all rows at once using vectorized operations

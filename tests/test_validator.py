@@ -266,7 +266,8 @@ def test_validate_realnumber_positive():
 def test_validate_realnumber_zero():
     df = pd.DataFrame({"col1": [1, 2, 0, 4], "col2": [5, 6, 7, 8]})
     with pytest.raises(
-        ValueError, match="df has non-real or zero values in: \\['col1'\\]"
+        ValueError,
+        match="non-finite or zero value\\(s\\) in column\\(s\\): col1",
     ):
         validate_realnumber(df, ["col1"], "df")
 
@@ -274,7 +275,8 @@ def test_validate_realnumber_zero():
 def test_validate_realnumber_nan():
     df = pd.DataFrame({"col1": [1, 2, 3, np.nan], "col2": [5, 6, 7, 8]})
     with pytest.raises(
-        ValueError, match="df has non-real or zero values in: \\['col1'\\]"
+        ValueError,
+        match="non-finite or zero value\\(s\\) in column\\(s\\): col1",
     ):
         validate_realnumber(df, ["col1"], "df")
 
@@ -282,7 +284,8 @@ def test_validate_realnumber_nan():
 def test_validate_realnumber_non_numeric():
     df = pd.DataFrame({"col1": [1, 2, 3, "a"], "col2": [5, 6, 7, 8]})
     with pytest.raises(
-        ValueError, match="df has non-real or zero values in: \\['col1'\\]"
+        ValueError,
+        match="non-finite or zero value\\(s\\) in column\\(s\\): col1",
     ):
         validate_realnumber(df, ["col1"], "df")
 
@@ -291,7 +294,8 @@ def test_validate_realnumber_infinite():
     df = pd.DataFrame({"col1": [1, 2, 3, np.inf], "col2": [5, 6, 7, 8]})
     # np.inf is not a finite real number
     with pytest.raises(
-        ValueError, match="df has non-real or zero values in: \\['col1'\\]"
+        ValueError,
+        match="non-finite or zero value\\(s\\) in column\\(s\\): col1",
     ):
         validate_realnumber(df, ["col1"], "df")
 
@@ -311,7 +315,7 @@ def test_validate_set_uniqueness_negative():
     )
     with pytest.raises(
         ValueError,
-        match="df has rows in column 'col1' where list elements are not unique.",
+        match=r"row\(s\) in column `col1` contain duplicate list elements",
     ):
         validate_set_uniqueness(df, "col1", "df")
 

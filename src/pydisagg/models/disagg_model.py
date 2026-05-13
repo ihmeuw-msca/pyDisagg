@@ -5,6 +5,7 @@ from numpy.typing import NDArray
 from scipy.optimize import root_scalar
 
 from pydisagg.transformations import Transformation
+from pydisagg.typing import float_or_array
 
 
 class DisaggModel:
@@ -38,7 +39,9 @@ class DisaggModel:
         """
         self.T = transformation
 
-    def predict_rate(self, beta: float, rate_pattern: NDArray) -> NDArray:
+    def predict_rate(
+        self, beta: float, rate_pattern: NDArray
+    ) -> float_or_array:
         """Predicts the rate in each bucket
 
         Parameters
@@ -57,7 +60,9 @@ class DisaggModel:
         """
         return self.T.inverse(beta + self.T(rate_pattern))
 
-    def rate_diff_beta(self, beta: float, rate_pattern: NDArray) -> NDArray:
+    def rate_diff_beta(
+        self, beta: float, rate_pattern: NDArray
+    ) -> float_or_array:
         """Computes the derivative of the predicted rates with respect to beta
 
         Parameters
@@ -276,7 +281,7 @@ class DisaggModel:
         upper_guess: float = 50.0,
         verbose: int = 0,
         reduce_output: bool = False,
-    ) -> NDArray:
+    ) -> NDArray | tuple[NDArray, NDArray]:
         """Splits the given total to rates
 
         Parameters
@@ -341,7 +346,7 @@ class DisaggModel:
         rate_pattern: NDArray,
         bucket_populations: NDArray,
         observed_total_se: float,
-    ) -> NDArray:
+    ) -> float_or_array:
         """Computes standard errors of rate splitting outputs, only pushing
         forward uncertainty from observed_total_SE
 
@@ -416,7 +421,7 @@ class DisaggModel:
         lower_guess: float = -50.0,
         upper_guess: float = 50.0,
         verbose: int = 0,
-    ) -> NDArray:
+    ) -> NDArray | tuple[NDArray, NDArray]:
         """Splits given total to counts
 
         Parameters
