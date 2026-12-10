@@ -1,6 +1,6 @@
 # cat_splitter.py
 
-from typing import Any, List, Literal
+from typing import Any, Literal
 import numpy as np
 from pandas import DataFrame
 from pydantic import BaseModel
@@ -23,17 +23,17 @@ class CatDataConfig(Schema):
     Configuration schema for categorical data DataFrame.
     """
 
-    index: List[str]
+    index: list[str]
     cat_group: str
     val: str
     val_sd: str
 
     @property
-    def columns(self) -> List[str]:
+    def columns(self) -> list[str]:
         return self.index + [self.cat_group, self.val, self.val_sd]
 
     @property
-    def val_fields(self) -> List[str]:
+    def val_fields(self) -> list[str]:
         return [self.val, self.val_sd]
 
 
@@ -42,23 +42,23 @@ class CatPatternConfig(Schema):
     Configuration schema for the pattern DataFrame.
     """
 
-    by: List[str]
+    by: list[str]
     cat: str
-    draws: List[str] = []
+    draws: list[str] = []
     val: str = "mean"
     val_sd: str = "std_err"
     prefix: str = "cat_pat_"
 
     @property
-    def index(self) -> List[str]:
+    def index(self) -> list[str]:
         return self.by + [self.cat]
 
     @property
-    def columns(self) -> List[str]:
+    def columns(self) -> list[str]:
         return self.index + self.val_fields + self.draws
 
     @property
-    def val_fields(self) -> List[str]:
+    def val_fields(self) -> list[str]:
         return [self.val, self.val_sd]
 
 
@@ -67,16 +67,16 @@ class CatPopulationConfig(Schema):
     Configuration for the population DataFrame.
     """
 
-    index: List[str]
+    index: list[str]
     val: str
     prefix: str = "cat_pop_"
 
     @property
-    def columns(self) -> List[str]:
+    def columns(self) -> list[str]:
         return self.index + [self.val]
 
     @property
-    def val_fields(self) -> List[str]:
+    def val_fields(self) -> list[str]:
         return [self.val]
 
 
@@ -340,8 +340,12 @@ class CatSplitter(BaseModel):
         data = self.parse_pattern(data, pattern, model)
         data = self.parse_population(data, population)
 
-        # Determine grouping columns
-        group_cols = self.data.index[:-1]  # Exclude 'location_id' from grouping
+        group_cols = [col for col in self.data.index if col != self.pattern.cat]
+
+        if not group_cols:
+            return self._process_group(
+                data.copy(), model, output_type
+            ).reset_index(drop=True)
 
         # Process groups using regular groupby
         final_split_df = (

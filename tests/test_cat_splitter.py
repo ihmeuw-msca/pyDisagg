@@ -243,3 +243,99 @@ def test_split_with_non_matching_categories(
             model="rate",
             output_type="rate",
         )
+
+
+@pytest.mark.parametrize(
+    "index",
+    [
+        ["study_id", "year_id", "location_id", "sub_category"],
+        ["sub_category", "study_id", "year_id", "location_id"],
+        ["study_id", "sub_category", "year_id", "location_id"],
+    ],
+)
+def test_split_independent_of_cat_position_in_index(
+    index,
+    cat_pattern_config,
+    cat_population_config,
+    valid_pattern,
+    valid_population,
+):
+    """The split must not depend on where the category column sits in
+    data.index."""
+    data = pd.DataFrame(
+        {
+            "study_id": [1, 2, 3],
+            "year_id": [2000, 2000, 2001],
+            "location_id": [10, 20, 10],
+            "sub_category": [["A1", "A2"], ["B1", "B2"], ["C1", "C2"]],
+            "val": [100, 200, 150],
+            "val_sd": [10, 20, 15],
+        }
+    )
+    splitter = CatSplitter(
+        data=CatDataConfig(
+            index=index, cat_group="sub_category", val="val", val_sd="val_sd"
+        ),
+        pattern=cat_pattern_config,
+        population=cat_population_config,
+    )
+    result = splitter.split(
+        data=data,
+        pattern=valid_pattern,
+        population=valid_population,
+        model="rate",
+        output_type="rate",
+    )
+    result = result.sort_values(["study_id", "sub_category"], ignore_index=True)
+
+    assert len(result) == 6
+    assert (result["split_flag"] == 1).all()
+    # within a study the split rates differ from the unsplit value
+    assert not (result["split_result"] == result["val"]).all()
+    # population-weighted mean of the split rates recovers the observation
+    weighted = (result["split_result"] * result["cat_pop_population"]).groupby(
+        result["study_id"]
+    ).sum() / result.groupby("study_id")["cat_pop_population"].sum()
+    expected = result.groupby("study_id")["val"].first()
+    pd.testing.assert_series_equal(
+        weighted, expected.astype(float), check_names=False
+    )
+
+
+def test_split_cat_as_only_index(valid_pattern, valid_population):
+    """A single observation indexed only by its category column is split."""
+    data = pd.DataFrame(
+        {
+            "year_id": [2000],
+            "location_id": [10],
+            "sub_category": [["A1", "A2"]],
+            "val": [100.0],
+            "val_sd": [10.0],
+        }
+    )
+    pattern = valid_pattern.drop(columns=["year_id", "location_id"]).query(
+        "sub_category in ['A1', 'A2']"
+    )
+    population = valid_population.drop(
+        columns=["year_id", "location_id"]
+    ).query("sub_category in ['A1', 'A2']")
+    splitter = CatSplitter(
+        data=CatDataConfig(
+            index=["sub_category"],
+            cat_group="sub_category",
+            val="val",
+            val_sd="val_sd",
+        ),
+        pattern=CatPatternConfig(
+            by=[],
+            cat="sub_category",
+            val="pattern_val",
+            val_sd="pattern_val_sd",
+        ),
+        population=CatPopulationConfig(
+            index=["sub_category"], val="population"
+        ),
+    )
+    result = splitter.split(data=data, pattern=pattern, population=population)
+    assert len(result) == 2
+    assert (result["split_flag"] == 1).all()
