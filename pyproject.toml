@@ -27,8 +27,8 @@ classifiers = [
 ]
 dependencies = [
   "matplotlib",
-  "numpy<2.0.0",
-  "pandas",
+  "numpy",
+  "pandas<3",
   "scipy",
   "pydantic",
 ]
