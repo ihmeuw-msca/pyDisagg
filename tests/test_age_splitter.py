@@ -1,15 +1,16 @@
-import pytest
-import pandas as pd
 import numpy as np
+import pandas as pd
+import pytest
+
 from pydisagg.ihme.splitter import (
-    AgeSplitter,
     AgeDataConfig,
     AgePatternConfig,
     AgePopulationConfig,
+    AgeSplitter,
 )
 from pydisagg.ihme.validator import (
-    validate_positive,
     validate_noindexdiff,
+    validate_positive,
 )
 
 

@@ -1,10 +1,10 @@
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 import pandas as pd
 from pandas import DataFrame
 from pydantic import BaseModel
-from typing import Literal
+
 from pydisagg.disaggregate import split_datapoint
 from pydisagg.ihme.schema import Schema
 from pydisagg.ihme.validator import (
@@ -390,6 +390,21 @@ class SexSplitter(BaseModel):
             raise ValueError(
                 "logodds has been removed from version 0.6.2. For sex splitting with bounded quantities, use the cat_splitter function and pass sex specific patterns directly instead of a ratio or logit difference."
             )
+
+        # Nothing to split: every row is already sex specific
+        if split_data.empty:
+            final_split_df = final_df.reset_index(drop=True)
+            final_split_df = final_split_df.reindex(
+                columns=self.data.index
+                + [
+                    col
+                    for col in final_split_df.columns
+                    if col not in self.data.index
+                ]
+            )
+            self.pattern.remove_prefix()
+            self.population.remove_prefix()
+            return final_split_df
 
         # Perform the split for all rows at once using vectorized operations
         split_results, SEs = zip(

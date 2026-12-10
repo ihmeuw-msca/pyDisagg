@@ -1,10 +1,11 @@
-import pytest
 import pandas as pd
+import pytest
+
 from pydisagg.ihme.splitter import (
-    CatSplitter,
     CatDataConfig,
     CatPatternConfig,
     CatPopulationConfig,
+    CatSplitter,
 )
 
 # Step 1: Setup Fixtures

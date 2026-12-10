@@ -1,10 +1,10 @@
 import pandas as pd
 
 from pydisagg.ihme.splitter import (
-    SexSplitter,
     SexDataConfig,
     SexPatternConfig,
     SexPopulationConfig,
+    SexSplitter,
 )
 
 pattern_df = pd.DataFrame(

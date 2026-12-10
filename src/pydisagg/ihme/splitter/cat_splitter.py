@@ -1,12 +1,12 @@
 # cat_splitter.py
 
 from typing import Any, Literal
+
 import numpy as np
 from pandas import DataFrame
 from pydantic import BaseModel
 
 from pydisagg.disaggregate import split_datapoint
-from pydisagg.models import RateMultiplicativeModel, LogOddsModel
 from pydisagg.ihme.schema import Schema
 from pydisagg.ihme.validator import (
     validate_columns,
@@ -16,6 +16,7 @@ from pydisagg.ihme.validator import (
     validate_positive,
     validate_set_uniqueness,
 )
+from pydisagg.models import LogOddsModel, RateMultiplicativeModel
 
 
 class CatDataConfig(Schema):

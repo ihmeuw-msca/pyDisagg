@@ -1,12 +1,12 @@
-import pandas as pd
 import numpy as np
+import pandas as pd
 
 # Import CatSplitter and configurations from your module
 from pydisagg.ihme.splitter import (
-    CatSplitter,
     CatDataConfig,
     CatPatternConfig,
     CatPopulationConfig,
+    CatSplitter,
 )
 
 # Set a random seed for reproducibility

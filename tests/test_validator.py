@@ -10,8 +10,8 @@ from pydisagg.ihme.validator import (
     validate_nonan,
     validate_pat_coverage,
     validate_positive,
-    validate_set_uniqueness,
     validate_realnumber,
+    validate_set_uniqueness,
 )
 
 

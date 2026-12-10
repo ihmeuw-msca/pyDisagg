@@ -1,20 +1,20 @@
 from .age_splitter import (
-    AgeSplitter,
     AgeDataConfig,
     AgePatternConfig,
     AgePopulationConfig,
-)
-from .sex_splitter import (
-    SexSplitter,
-    SexDataConfig,
-    SexPatternConfig,
-    SexPopulationConfig,
+    AgeSplitter,
 )
 from .cat_splitter import (
-    CatSplitter,
     CatDataConfig,
     CatPatternConfig,
     CatPopulationConfig,
+    CatSplitter,
+)
+from .sex_splitter import (
+    SexDataConfig,
+    SexPatternConfig,
+    SexPopulationConfig,
+    SexSplitter,
 )
 
 __all__ = [

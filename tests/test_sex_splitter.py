@@ -1,10 +1,11 @@
-import pytest
 import pandas as pd
+import pytest
+
 from pydisagg.ihme.splitter import (
-    SexSplitter,
     SexDataConfig,
     SexPatternConfig,
     SexPopulationConfig,
+    SexSplitter,
 )
 
 
@@ -243,3 +244,95 @@ def test_parse_population_duplicated_index(sex_splitter, valid_data):
     )
     with pytest.raises(ValueError):
         sex_splitter.parse_population(valid_data, duplicated_population)
+
+
+# Step 5: Write Tests for split
+
+
+@pytest.fixture
+def split_setup():
+    splitter = SexSplitter(
+        data=SexDataConfig(
+            index=["seq", "location_id", "year_id", "sex_id"],
+            val="val",
+            val_sd="val_sd",
+        ),
+        pattern=SexPatternConfig(by=["year_id"]),
+        population=SexPopulationConfig(
+            index=["location_id", "year_id"],
+            sex="sex_id",
+            sex_m=1,
+            sex_f=2,
+            val="population",
+        ),
+    )
+    pattern = pd.DataFrame(
+        {
+            "year_id": [2010],
+            "ratio_f_to_m": [1.2],
+            "ratio_f_to_m_se": [0.1],
+        }
+    )
+    population = pd.DataFrame(
+        {
+            "location_id": [1, 1],
+            "year_id": [2010, 2010],
+            "sex_id": [1, 2],
+            "population": [100.0, 120.0],
+        }
+    )
+    return splitter, pattern, population
+
+
+def make_split_data(sex_ids):
+    return pd.DataFrame(
+        {
+            "seq": range(len(sex_ids)),
+            "location_id": 1,
+            "year_id": 2010,
+            "sex_id": sex_ids,
+            "val": 0.5,
+            "val_sd": 0.1,
+        }
+    )
+
+
+def test_split_mixed(split_setup):
+    """Both-sex rows are split, sex specific rows are passed through."""
+    splitter, pattern, population = split_setup
+    result = splitter.split(make_split_data([3, 1, 2]), pattern, population)
+
+    assert len(result) == 4
+    passed = result.query("sex_split == 0")
+    assert sorted(passed["sex_id"]) == [1, 2]
+    assert (passed["sex_split_result"] == passed["val"]).all()
+    assert (passed["sex_split_result_se"] == passed["val_sd"]).all()
+
+    split = result.query("sex_split == 1").set_index("sex_id")
+    assert sorted(split.index) == [1, 2]
+    # female / male ratio follows the pattern
+    assert split.loc[2, "sex_split_result"] / split.loc[
+        1, "sex_split_result"
+    ] == pytest.approx(1.2)
+    # population weighted mean recovers the observation
+    assert (
+        split.loc[1, "sex_split_result"] * 100.0
+        + split.loc[2, "sex_split_result"] * 120.0
+    ) / 220.0 == pytest.approx(0.5)
+
+
+def test_split_nothing_to_split(split_setup):
+    """When every row is already sex specific the data is passed through."""
+    splitter, pattern, population = split_setup
+    mixed = splitter.split(make_split_data([3, 1, 2]), pattern, population)
+    result = splitter.split(make_split_data([1, 2]), pattern, population)
+
+    assert len(result) == 2
+    assert list(result.columns) == list(mixed.columns)
+    assert (result["sex_split"] == 0).all()
+    assert list(result["sex_id"]) == [1, 2]
+    assert (result["sex_split_result"] == result["val"]).all()
+    assert (result["sex_split_result_se"] == result["val_sd"]).all()
+    # the config is left unprefixed, so the splitter can be reused
+    assert splitter.pattern.prefix_status == "not_prefixed"
+    assert splitter.pattern.val == "ratio_f_to_m"

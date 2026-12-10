@@ -1,5 +1,6 @@
 import pytest
-from pydisagg.ihme.schema import Schema, PrefixStatus
+
+from pydisagg.ihme.schema import PrefixStatus, Schema
 
 
 class TestSchema(Schema):

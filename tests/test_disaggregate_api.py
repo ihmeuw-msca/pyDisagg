@@ -1,9 +1,9 @@
 import numpy as np
-import pytest
 import pandas as pd
+import pytest
 
 from pydisagg import models
-from pydisagg.disaggregate import split_datapoint, split_dataframe
+from pydisagg.disaggregate import split_dataframe, split_datapoint
 
 model_list = [
     models.RateMultiplicativeModel(),

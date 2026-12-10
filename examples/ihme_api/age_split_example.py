@@ -2,10 +2,10 @@ import numpy as np
 import pandas as pd
 
 from pydisagg.ihme.splitter import (
-    AgeSplitter,
     AgeDataConfig,
     AgePatternConfig,
     AgePopulationConfig,
+    AgeSplitter,
 )
 
 

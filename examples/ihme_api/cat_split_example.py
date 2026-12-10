@@ -5,10 +5,10 @@ import pandas as pd
 
 # Import CatSplitter and related classes
 from pydisagg.ihme.splitter import (
-    CatSplitter,
     CatDataConfig,
     CatPatternConfig,
     CatPopulationConfig,
+    CatSplitter,
 )
 
 # -------------------------------
