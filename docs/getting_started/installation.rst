@@ -6,7 +6,7 @@ Python
 ------
 
 The package :code:`pydisagg` is written in Python
-and requires Python 3.8 or later.
+and requires Python 3.11 or later.
 
 :code:`pydisagg` package is distributed at
 `PyPI <https://pypi.org/project/pydisagg/>`_.

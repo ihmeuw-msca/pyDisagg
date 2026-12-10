@@ -1,5 +1,5 @@
 [![PyPI](https://img.shields.io/pypi/v/pydisagg)](https://pypi.org/project/pydisagg/)
-![Python](https://img.shields.io/badge/python-3.8,_3.9,_3.10,_3.11,_3.12-blue.svg)
+![Python](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2Fihmeuw-msca%2FpyDisagg%2Fmain%2Fpyproject.toml)
 [![Downloads](https://static.pepy.tech/badge/pydisagg)](https://pepy.tech/project/pydisagg)
 ![GitHub Workflow Status](https://img.shields.io/github/actions/workflow/status/ihmeuw-msca/pyDisagg/build.yml)
 [![GitHub](https://img.shields.io/github/license/ihmeuw-msca/pyDisagg)](./LICENSE)
