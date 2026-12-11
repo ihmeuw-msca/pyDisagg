@@ -185,3 +185,17 @@ def test_parse_pattern_invalid_data_types(splitter, pattern):
     pattern["draw_0"] = "invalid"
     with pytest.raises(ValueError):
         splitter.parse_pattern(pattern, pattern, positive_strict=True)
+
+
+def test_split_does_not_mutate_inputs(splitter, data, pattern, population):
+    """split leaves the caller's dataframes untouched, including when the
+    pattern val and val_sd are computed from draws."""
+    data_in, pattern_in, population_in = (
+        data.copy(deep=True),
+        pattern.copy(deep=True),
+        population.copy(deep=True),
+    )
+    splitter.split(data, pattern, population)
+    pd.testing.assert_frame_equal(data, data_in)
+    pd.testing.assert_frame_equal(pattern, pattern_in)
+    pd.testing.assert_frame_equal(population, population_in)

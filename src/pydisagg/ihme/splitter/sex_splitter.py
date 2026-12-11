@@ -151,6 +151,7 @@ class SexSplitter(BaseModel):
                         "pattern.val_sd are not available."
                     )
                 validate_columns(pattern, self.pattern.draws, name)
+                pattern = pattern.copy()
                 pattern[self.pattern.val] = pattern[self.pattern.draws].mean(
                     axis=1
                 )

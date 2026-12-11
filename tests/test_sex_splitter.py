@@ -336,3 +336,29 @@ def test_split_nothing_to_split(split_setup):
     # the config is left unprefixed, so the splitter can be reused
     assert splitter.pattern.prefix_status == "not_prefixed"
     assert splitter.pattern.val == "ratio_f_to_m"
+
+
+def test_split_does_not_mutate_inputs(split_setup):
+    """split leaves the caller's dataframes untouched, including when the
+    pattern val and val_sd are computed from draws."""
+    splitter, _, population = split_setup
+    splitter.pattern.draws = ["draw_0", "draw_1", "draw_2"]
+    pattern = pd.DataFrame(
+        {
+            "year_id": [2010],
+            "draw_0": [1.1],
+            "draw_1": [1.2],
+            "draw_2": [1.3],
+        }
+    )
+    data = make_split_data([3, 1, 2])
+    data_in, pattern_in, population_in = (
+        data.copy(deep=True),
+        pattern.copy(deep=True),
+        population.copy(deep=True),
+    )
+    result = splitter.split(data, pattern, population)
+    assert len(result) == 4
+    pd.testing.assert_frame_equal(data, data_in)
+    pd.testing.assert_frame_equal(pattern, pattern_in)
+    pd.testing.assert_frame_equal(population, population_in)

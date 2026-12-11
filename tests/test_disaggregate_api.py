@@ -161,3 +161,25 @@ def test_split_datapoint_non_numeric_rate_pattern():
     rate_pattern = np.array([0.2, "b"])
     with pytest.raises(ValueError):
         split_datapoint(4.8, populations, rate_pattern)
+
+
+def test_split_dataframe_normalize_with_count_warns():
+    """Normalizing populations for a count output warns but still splits."""
+    groups = ["a", "b"]
+    observations = pd.DataFrame(
+        {"demographic_id": [0], "pattern_id": [0], "obs": [5.0], "a": 1, "b": 1}
+    )
+    population_sizes = pd.DataFrame({"a": [10.0], "b": [20.0]})
+    rate_patterns = pd.DataFrame({"a": [0.1], "b": [0.2]})
+
+    with pytest.warns(UserWarning, match="Normalizing populations"):
+        result = split_dataframe(
+            groups,
+            observations,
+            population_sizes,
+            rate_patterns,
+            model=models.RateMultiplicativeModel(),
+            output_type="count",
+            normalize_pop_for_average_type_obs=True,
+        )
+    assert result[groups].to_numpy().sum() == pytest.approx(5.0)

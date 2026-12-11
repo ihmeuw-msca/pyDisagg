@@ -1,5 +1,6 @@
 """Module containing high level api for splitting"""
 
+import warnings
 from typing import Literal
 
 import numpy as np
@@ -234,7 +235,7 @@ def split_dataframe(
     if (normalize_pop_for_average_type_obs is True) and (
         output_type == "count"
     ):
-        raise Warning(
+        warnings.warn(
             "Normalizing populations may not be appropriate here, as we are working with a total"
         )
 

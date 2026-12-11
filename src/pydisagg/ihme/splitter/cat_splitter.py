@@ -119,6 +119,7 @@ class CatSplitter(BaseModel):
         validate_columns(data, self.data.columns, name)
 
         # Ensure that 'cat_group' column contains lists
+        data = data.copy()
         data[self.data.cat_group] = data[self.data.cat_group].apply(
             lambda x: x if isinstance(x, list) else [x]
         )
@@ -181,6 +182,7 @@ class CatSplitter(BaseModel):
                         "pattern.val_sd are not available."
                     )
                 validate_columns(pattern, self.pattern.draws, name)
+                pattern = pattern.copy()
                 pattern[self.pattern.val] = pattern[self.pattern.draws].mean(
                     axis=1
                 )

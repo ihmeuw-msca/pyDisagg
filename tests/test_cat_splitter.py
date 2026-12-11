@@ -340,3 +340,44 @@ def test_split_cat_as_only_index(valid_pattern, valid_population):
     result = splitter.split(data=data, pattern=pattern, population=population)
     assert len(result) == 2
     assert (result["split_flag"] == 1).all()
+
+
+def test_split_does_not_mutate_inputs(
+    cat_data_config, cat_population_config, valid_pattern, valid_population
+):
+    """split leaves the caller's dataframes untouched, including scalar
+    categories in the data and a pattern given as draws."""
+    data = pd.DataFrame(
+        {
+            "study_id": [1, 2],
+            "year_id": [2000, 2000],
+            "location_id": [10, 20],
+            "sub_category": [["A1", "A2"], "B1"],
+            "val": [100, 200],
+            "val_sd": [10, 20],
+        }
+    )
+    pattern = valid_pattern.drop(columns=["pattern_val", "pattern_val_sd"])
+    pattern["draw_0"] = [0.5, 0.3, 0.6, 0.2, 0.5, 0.4]
+    pattern["draw_1"] = [0.7, 0.5, 0.8, 0.4, 0.6, 0.5]
+    splitter = CatSplitter(
+        data=cat_data_config,
+        pattern=CatPatternConfig(
+            by=["year_id", "location_id"],
+            cat="sub_category",
+            val="pattern_val",
+            val_sd="pattern_val_sd",
+            draws=["draw_0", "draw_1"],
+        ),
+        population=cat_population_config,
+    )
+    data_in, pattern_in, population_in = (
+        data.copy(deep=True),
+        pattern.copy(deep=True),
+        valid_population.copy(deep=True),
+    )
+    result = splitter.split(data, pattern, valid_population)
+    assert len(result) == 3
+    pd.testing.assert_frame_equal(data, data_in)
+    pd.testing.assert_frame_equal(pattern, pattern_in)
+    pd.testing.assert_frame_equal(valid_population, population_in)
