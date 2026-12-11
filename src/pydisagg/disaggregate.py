@@ -15,7 +15,7 @@ def split_datapoint(
     bucket_populations: NDArray,
     rate_pattern: NDArray,
     observed_total_se: float | None = None,
-    model: DisaggModel = LogOddsModel(),
+    model: DisaggModel | None = None,
     output_type: Literal["count", "rate"] = "count",
     normalize_pop_for_average_type_obs: bool = False,
     pattern_covariance: NDArray | None = None,
@@ -46,7 +46,7 @@ def split_datapoint(
         Type of splitting to perform, whether to disaggregate and return the
         estimated total in each group, or estimate the rate per population unit.
     model
-        DisaggModel to use, by default LMOModel(1)
+        DisaggModel to use, by default None, which uses LogOddsModel()
     normalize_pop_for_average_type_obs
         Whether or not to normalize populations to sum to 1, this is appropriate
         when the output_type is rate and when the aggregated observation is an
@@ -73,6 +73,9 @@ def split_datapoint(
         (point_estimate,standard_error)
 
     """
+    if model is None:
+        model = LogOddsModel()
+
     if not np.issubdtype(bucket_populations.dtype, np.number):
         raise ValueError("All elements in bucket_populations must be numeric")
     if not np.issubdtype(rate_pattern.dtype, np.number):
@@ -166,7 +169,7 @@ def split_dataframe(
     population_sizes: DataFrame,
     rate_patterns: DataFrame,
     use_se: bool = False,
-    model: DisaggModel = LogOddsModel(),
+    model: DisaggModel | None = None,
     output_type: Literal["count", "rate"] = "count",
     demographic_id_columns: list | None = None,
     normalize_pop_for_average_type_obs: bool = False,
@@ -206,7 +209,8 @@ def split_dataframe(
         if set to True, then observation_group_membership_df must have an obs_se
         column, by default False
     model
-        DisaggModel to use for splitting, by default LogOddsModel()
+        DisaggModel to use for splitting, by default None, which uses
+        LogOddsModel()
     output_type
         One of 'total' or 'rate'
         Type of splitting to perform, whether to disaggregate and return the
@@ -238,6 +242,9 @@ def split_dataframe(
         warnings.warn(
             "Normalizing populations may not be appropriate here, as we are working with a total"
         )
+
+    if model is None:
+        model = LogOddsModel()
 
     splitting_df = observation_group_membership_df.copy()
     if demographic_id_columns is not None:
